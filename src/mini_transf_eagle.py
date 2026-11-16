@@ -9,7 +9,7 @@ from torch import optim
 import math
 
 from data_parser import adjust_road_array, extract_road_features
-from eagle_school import eagle_trainer, eagle_feeder, eagle_tester, eagle_nester
+from eagle_school import eagle_trainer, eagle_feeder, eagle_tester, eagle_nester, AveragedPlateauEarlyStopping
 
 
 class PositionalEncoding(nn.Module):
@@ -101,22 +101,23 @@ def eagle_raw_parse(road, outcome):
 
 def mini_transf_eagle(roads, outcomes, parse_fn:None=mini_transf_eagle_parse, loss_fn=nn.BCEWithLogitsLoss,
                       mean=0, std=1,
-                      train_size=0.89, verbose=True, model=None, nest=True, plot=True, version=''):
+                      train_size=0.89, verbose=True, model=None, nest=True, plot=True, version='', context_str=''):
 
     if parse_fn is not None:
         roads, outcomes = eagle_feeder(parse_fn, roads, outcomes, verbose=verbose)
 
     if model is None:
-        model = RoadSafetyClassifier(input_dim=roads.shape[-1], d_model=128, nhead=8, num_layers=4, mean=mean, std=std)
+        model = RoadSafetyClassifier(input_dim=roads.shape[-1], d_model=64, nhead=4, num_layers=3, mean=mean, std=std)
 
     loss_fn = loss_fn()
     # optimizer = optim.SGD(model.parameters(), lr=0.01, momentum=0.9)
     # scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, 'min', patience=10, factor=0.9)
-    optimizer = optim.AdamW(model.parameters(), lr=8e-4, weight_decay=1e-5)
+    optimizer = optim.AdamW(model.parameters(), lr=8e-5, weight_decay=1e-5)
 
     model, history = eagle_trainer(roads, outcomes, model, optimizer, loss_fn=loss_fn, scheduler=None,
-                                   n_epochs=400, batch_size=200, decay=0.5, tolerance=35,
-                                   train_size=train_size, verbose=verbose)
+                                   n_epochs=400, batch_size=64, decay=0.5, tolerance=20,
+                                   early_stopping=AveragedPlateauEarlyStopping(-0.001, 1, 10, 3),
+                                   train_size=train_size, verbose=verbose, context_str=context_str)
 
     if nest:
         eagle_nester('../eagles/mini_transf_eagle', model, version, history)
@@ -124,6 +125,7 @@ def mini_transf_eagle(roads, outcomes, parse_fn:None=mini_transf_eagle_parse, lo
     if plot:
         plt.plot(history)
         plt.show()
+
     return model
 
 

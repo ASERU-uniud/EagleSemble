@@ -83,35 +83,41 @@ if __name__ == '__main__':
     with open('../data/sensodat.json') as f:
         roads, outcomes, durations, _ = load(f)
 
-    outcomes = 1 - torch.tensor(outcomes, dtype=torch.float32).reshape(-1,1)
+    # outcomes = 1 - torch.tensor(outcomes, dtype=torch.float32).reshape(-1,1)
     durations = torch.tensor(durations, dtype=torch.float32)
     durations = durations.squeeze()
     # norm_durations = torch.nn.functional.sigmoid((durations.argsort(dim=0).argsort(dim=0)/(durations.shape[0]-1)))
     roads, labels = eagle_feeder( mini_transf_eagle_parse,roads, outcomes) #,  norm_durations)
 
-    roads = roads.transpose(1, 2)
-    labels = labels.squeeze()
+    # Needed by RoadFury
+    # roads = roads.transpose(1, 2)
+    # labels = labels.squeeze()
 
     # print(min(durations[outcomes.nonzero(as_tuple=True)[0]]), sum(outcomes)/len(outcomes))
     # print(sorted(durations[outcomes.nonzero(as_tuple=True)[0]], key=lambda x: x, reverse=False)[:20])
 
     # roads = roads.reshape(roads.shape[0], -1, 3)
-    roads_mean, roads_std = torch.mean(roads, dim=(0, 1)), torch.std(roads, dim=(0, 1))
+    roads_mean, roads_std = torch.mean(roads, dim=(0, 1)).to('cuda'), torch.std(roads, dim=(0, 1)).to('cuda')
     # roads = (roads - roads_mean) / roads_std
     # roads = roads.reshape(roads.shape[0], -1)
-
-    for index_train, index_test in KFold(n_splits=80).split(roads):
+    k = 80
+    k_digits = len(str(k))
+    fold_counter = 1
+    for index_train, index_test in KFold(n_splits=k).split(roads):
 
         (roads_train, roads_test,
          labels_train, outcomes_test,
          durations_test)       =        (roads[index_train], roads[index_test],
-                                         labels[index_train], outcomes[index_test],
+                                         labels[index_train], labels[index_test],
                                          durations[index_test])
 
 
-        model1=mini_transf_eagle(roads_train, labels_train, parse_fn=None, nest=False, plot=False)
-        model2=mini_transf_eagle(roads_train, labels_train, parse_fn=None, nest=False, plot=False)
-        model3=mini_transf_eagle(roads_train, labels_train, parse_fn=None, nest=False, plot=False)
+        model1=mini_transf_eagle(roads_train, labels_train, parse_fn=None, nest=False, plot=False,
+                                 context_str=f'Fold {fold_counter:{k_digits}} Model 1', mean=roads_mean, std=roads_std)
+        model2=mini_transf_eagle(roads_train, labels_train, parse_fn=None, nest=False, plot=False,
+                                 context_str=f'Fold {fold_counter:{k_digits}} Model 2')
+        model3=mini_transf_eagle(roads_train, labels_train, parse_fn=None, nest=False, plot=False,
+                                 context_str=f'Fold {fold_counter:{k_digits}} Model 3')
         model1, model2, model3 = (torch.nn.Sequential(model1, torch.nn.Sigmoid()),
                                   torch.nn.Sequential(model2, torch.nn.Sigmoid()),
                                   torch.nn.Sequential(model3, torch.nn.Sigmoid()))
@@ -139,5 +145,7 @@ if __name__ == '__main__':
 
         for k, v in stats.items():
             print(k+': ', v)
-        with open('stats/eaglesemble_stats.csv', 'a') as f:
+        with open('stats/eaglesemble80_stats.csv', 'a') as f:
             f.write(','.join([str(s) for s in stats.values()]) + '\n')
+
+        fold_counter += 1
