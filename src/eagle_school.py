@@ -12,11 +12,6 @@ from tqdm import tqdm
 from sklearn.model_selection import train_test_split
 from numpy import inf
 
-__stop_training = False
-def signal_handler(_, __):
-    global __stop_training
-    __stop_training = True
-signal.signal(signal.SIGINT, signal_handler)
 
 def eagle_trainer(data, labels, model, optimizer,
                   scheduler=None,
@@ -30,13 +25,20 @@ def eagle_trainer(data, labels, model, optimizer,
                   decay=0.0,
                   tolerance=1.0,
                   early_stopping: EarlyStopping | NoneType = None,
+                  callbacks:list[Callback] = [],
                   device = 'cuda',
                   verbose=True,
                   context_str=''
                   ):
 
-    global __stop_training
-    __stop_training = False
+    stop_training = False
+
+    def signal_handler(_, frame):
+        frame.f_locals['stop_training'] = True
+    signal.signal(signal.SIGINT, signal_handler)
+
+    for callback in callbacks:
+        callback.set_context(locals())
 
     # train-validation split for validation during training
     x_train, x_validation, y_train, y_validation = train_test_split(data, labels,
@@ -45,6 +47,7 @@ def eagle_trainer(data, labels, model, optimizer,
                                                                     random_state=random_state)
 
     model, loss_fn = model.to(device), loss_fn.to(device)
+    model.eval()
 
     if 0 < swa < 1:
         swa_model = AveragedModel(model)
@@ -84,13 +87,26 @@ def eagle_trainer(data, labels, model, optimizer,
     if early_stopping is not None:
         early_stopping.set_context(locals())
 
+
+    for callback in callbacks:
+        callback.on_train_start()
+
     for epoch in range(n_epochs):
+        if stop_training:
+            break
+
+        for callback in callbacks:
+            callback.on_epoch_start()
+
         model.train()
         bar = tqdm(total=len(batch_start), unit="batch", mininterval=0, disable=(not verbose), leave=True, dynamic_ncols=True)
         bar.set_description(f"{context_str} Epoch {epoch:{n_epochs_digits}}")
         for start in batch_start:
-            if __stop_training:
+            if stop_training:
                 break
+
+            for callback in callbacks:
+                callback.on_batch_start()
 
             # take a batch
             x_batch = x_train[start:start+batch_size].to(device)
@@ -106,14 +122,19 @@ def eagle_trainer(data, labels, model, optimizer,
             # print progress
             bar.set_postfix_str(f'Training {loss_name}: {loss.item():.4g}')
             bar.update()
+
+            for callback in callbacks:
+                callback.on_batch_end()
+
         # evaluate accuracy at end of each epoch
         bar.refresh()
 
         model.eval()
 
-        if __stop_training:
+        if stop_training:
             break
 
+        # Evaluation on validation set
         bar.reset()
         n_eval_batch = len(eval_batch_start)
         bar.total = n_eval_batch
@@ -126,11 +147,10 @@ def eagle_trainer(data, labels, model, optimizer,
                 bar.set_postfix_str(f'Validation {loss_name}: {batch_loss:.4g}')
                 bar.update()
         loss = loss / n_eval_batch
-
         history.append(loss)
         bar.set_postfix_str(f'Validation {loss_name}: {loss:.4g}')
 
-
+        # Handle SWA and Scheduler
         if epoch > swa_epoch_start:
             swa_model.update_parameters(model)
             # swa_scheduler.step()
@@ -138,17 +158,21 @@ def eagle_trainer(data, labels, model, optimizer,
             if scheduler is not None:
                 scheduler.step(metrics=loss)
 
+        # Save best weights
         if loss < best_loss:
-            fail_counter *= decay
             best_loss = loss
             best_weights = deepcopy(model.state_dict())
-
             bar.set_postfix_str(bar.postfix + '  *****')
+
+        # Old early stopping (Deprecated) TO BE REMOVED
+        if loss < best_loss:
+            fail_counter *= decay
         elif (fail_counter := fail_counter + 1.0) > tolerance:
             bar.update(0)
             bar.close()
             break
 
+        # New early stopping
         if early_stopping is not None and early_stopping():
             bar.update(0)
             bar.close()
@@ -157,8 +181,14 @@ def eagle_trainer(data, labels, model, optimizer,
         bar.update(0)
         bar.close()
 
+        for callback in callbacks:
+            callback.on_epoch_end()
+
     if swa == 0:
         model.load_state_dict(best_weights)
+
+    for callback in callbacks:
+        callback.on_train_end()
 
     return swa_model, history
 
@@ -241,7 +271,10 @@ class Callback:
     def set_context(self, context):
         self.context = context
         return self
-
+    def on_batch_start(self):
+        pass
+    def on_batch_end(self):
+        pass
     def on_epoch_start(self):
         pass
     def on_epoch_end(self):
@@ -255,9 +288,9 @@ class EarlyStopping(Callback):
     def __init__(self):
         super().__init__()
 
-    #TODO Fix this thing
     def on_epoch_end(self):
-        self()
+        if self():
+            self.context['stop_training'] = True
 
     def __call__(self) -> bool:
         return False
