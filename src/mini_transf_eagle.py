@@ -1,6 +1,7 @@
 from json import load
 
 import numpy as np
+import shapely
 import torch
 import torch.nn as nn
 from matplotlib import pyplot as plt
@@ -107,16 +108,16 @@ def mini_transf_eagle(roads, outcomes, parse_fn:None=mini_transf_eagle_parse, lo
         roads, outcomes = eagle_feeder(parse_fn, roads, outcomes, verbose=verbose)
 
     if model is None:
-        model = RoadSafetyClassifier(input_dim=roads.shape[-1], d_model=64, nhead=4, num_layers=3, mean=mean, std=std)
+        model = RoadSafetyClassifier(input_dim=roads.shape[-1], d_model=128, nhead=16, num_layers=3, mean=mean, std=std)
 
     loss_fn = loss_fn()
     # optimizer = optim.SGD(model.parameters(), lr=0.01, momentum=0.9)
     # scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, 'min', patience=10, factor=0.9)
-    optimizer = optim.AdamW(model.parameters(), lr=8e-5, weight_decay=1e-5)
+    optimizer = optim.AdamW(model.parameters(), lr=8e-4, weight_decay=1e-5)
 
     model, history = eagle_trainer(roads, outcomes, model, optimizer, loss_fn=loss_fn, scheduler=None,
-                                   n_epochs=400, batch_size=64, decay=0.5, tolerance=20,
-                                   early_stopping=AveragedPlateauEarlyStopping(-0.001, 1, 10, 3),
+                                   n_epochs=400, batch_size=400, decay=0.5, tolerance=80,
+                                   # early_stopping=AveragedPlateauEarlyStopping(-0.001, 1, 10, 3),
                                    train_size=train_size, verbose=verbose, context_str=context_str)
 
     if nest:
@@ -153,19 +154,24 @@ if __name__ == '__main__':
 
     roads, outcomes = eagle_feeder( mini_transf_eagle_parse,roads, outcomes)
 
+    # WHERE EAGLE DATA FOR TRAINING CALSSIFIER
+    # roads = torch.load('../eagles/where_eagle/data/where_eagle_data.pt')[:, 2:, :]
+    # outcomes = torch.load('../eagles/where_eagle/data/where_eagle_labels.pt')
+    # outcomes = (outcomes == 0).int().float().reshape(-1, 1)
+
     roads_mean, roads_std = torch.mean(roads, dim=(0, 1)), torch.std(roads, dim=(0, 1))
     # roads = (roads - roads_mean) / roads_std
 
     print('Splitting train and test...', end='')
     (roads_train, roads_test,
-     outcomes_train, outcomes_test,) = train_test_split(roads, outcomes, train_size=0.90, shuffle=True)
+     outcomes_train, outcomes_test,) = train_test_split(roads, outcomes, train_size=0.90, shuffle=True, random_state=42)
     print('Done.')
 
     model = None
 
-    # model = torch.load('../eagles/mini_transf_eagle/model-d16h4b100.pt', weights_only=False)
+    # model = torch.load('../eagles/mini_transf_eagle/model-d64h4b100.pt', weights_only=False)
 
-    model=mini_transf_eagle(roads_train, outcomes_train, model=model, version='-d16h4b100', parse_fn=None, mean=roads_mean.cuda(), std=roads_std.cuda())
+    model=mini_transf_eagle(roads_train, outcomes_train, model=model, version='-d64h4b100', parse_fn=None) #, mean=roads_mean.cuda(), std=roads_std.cuda())
 
     loss_fn = nn.BCELoss().to('cuda')
     sigm = nn.Sigmoid().to('cuda')

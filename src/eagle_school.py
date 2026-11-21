@@ -138,17 +138,21 @@ def eagle_trainer(data, labels, model, optimizer,
         bar.reset()
         n_eval_batch = len(eval_batch_start)
         bar.total = n_eval_batch
-        loss = 0
         with torch.inference_mode():
+            y_pred = torch.Tensor([]).to(device)
             for start in eval_batch_start:
-                y_pred = model(x_validation[start:start+eval_batch_size].to(device))
-                batch_loss = loss_fn(y_pred, y_validation[start:start+eval_batch_size].to(device)).item()
-                loss += batch_loss
+                prediction = model(x_validation[start:start+eval_batch_size].to(device))
+                y_pred = torch.cat((y_pred, prediction))
+                batch_loss = loss_fn(prediction, y_validation[start:start + eval_batch_size].to(device)).item()
+
                 bar.set_postfix_str(f'Validation {loss_name}: {batch_loss:.4g}')
                 bar.update()
-        loss = loss / n_eval_batch
-        history.append(loss)
-        bar.set_postfix_str(f'Validation {loss_name}: {loss:.4g}')
+            # TODO add support for validation metrics
+            y_pred, y_validation = y_pred.to('cpu').detach(), y_validation.to('cpu').detach()
+            loss = loss_fn(y_pred, y_validation).item()
+            history.append(loss)
+
+            bar.set_postfix_str(f'Validation {loss_name}: {loss:.4g}')
 
         # Handle SWA and Scheduler
         if epoch > swa_epoch_start:
