@@ -11,6 +11,30 @@ def print(*values: object,
           verbose = True):
     builtin_print(*values, sep=sep, end=end, file=file, flush=flush) if verbose else None
 
+# def set_f_param(func, **kwargs):
+#     def wrapper(*args, **fkwargs):
+#         return func(*args, **(kwargs | fkwargs))
+#     return wrapper
+
+# set_f_param = lambda func, **kwargs: \
+#                 lambda *args, **fkwargs: (
+#                     func(*args, **(kwargs | fkwargs)))
+#
+# from sys import stderr
+# print = set_f_param(print, file=stderr)
+
+# def curry(func):
+#     def curried(*args):
+#         if len(args) >= func.__code__.co_argcount:
+#             return func(*args)
+#         else:
+#             return lambda x: curried(*(args + (x,)))
+#     return curried
+#
+# @curry
+# def add(x, y, z):
+#     return x + y + z
+
 def subset(dictionary:dict, *keys):
     return {k: dictionary[k] for k in keys}
 

@@ -70,5 +70,4 @@ class SensoDatLoader(Loader):
         pass
     def export_tensors(self, pytorch_file:str):
         pass
-
 ```
